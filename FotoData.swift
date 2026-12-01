@@ -15,6 +15,44 @@ struct Field: Identifiable {
     let value: String
 }
 
+
+enum EditEvidence {
+    static func summaries(_ fields: [Field]) -> [Field] {
+        var ai = [String]()
+        var filters = [String]()
+        func record(_ finding: String, _ field: Field, in list: inout [String]) {
+            let evidence = finding + " · " + field.name + " = " + String(field.value.prefix(160))
+            if !list.contains(evidence) { list.append(evidence) }
+        }
+        for field in fields {
+            let key = field.name.lowercased().components(separatedBy: CharacterSet(charactersIn: "/:")).last ?? ""
+            let raw = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = raw.lowercased()
+            if key == "digitalsourcetype" || key == "digitalsourcetype[1]" {
+                let code = value.components(separatedBy: "/").last ?? value
+                if code == "compositesynthetic" {
+                    record("Metadata uvádějí použití generativní AI v kompozici", field, in: &ai)
+                } else if code == "trainedalgorithmicmedia" {
+                    record("Metadata uvádějí vytvoření pomocí AI. Pozdější úpravu nelze určit", field, in: &ai)
+                }
+            }
+            if ["action", "parameters"].contains(key) && ["generative fill", "generative expand", "ai denoise"].contains(value) {
+                record("Zaznamenaná úprava pomocí AI", field, in: &ai)
+            }
+            if ["filtername", "appliedfilter", "appliedfiltername", "creativefilter", "artfilter"].contains(key),
+               raw.rangeOfCharacter(from: .letters) != nil,
+               !["none","off","disabled","false","normal","standard","unknown","n/a","no filter"].contains(value) {
+                record("Metadata uvádějí filtr", field, in: &filters)
+            }
+        }
+        func summary(_ name: String, _ evidence: [String]) -> Field {
+            Field(group: "Vyhodnocení metadat", name: name,
+                  value: evidence.isEmpty ? "Z dostupných metadat nelze určit." : evidence.joined(separator: "\n"))
+        }
+        return [summary("Úpravy pomocí AI", ai), summary("Použité filtry", filters)]
+    }
+}
+
 struct Photo {
     let bytes: Data
     let fields: [Field]
@@ -51,7 +89,7 @@ struct Photo {
             }
         }
         let first = ["Datum pořízení","Výrobce fotoaparátu","Model fotoaparátu"]
-        fields = result.sorted { (first.firstIndex(of:$0.name) ?? 3) < (first.firstIndex(of:$1.name) ?? 3) }
+        fields = EditEvidence.summaries(result) + result.sorted { (first.firstIndex(of:$0.name) ?? 3) < (first.firstIndex(of:$1.name) ?? 3) }
     }
 }
 
